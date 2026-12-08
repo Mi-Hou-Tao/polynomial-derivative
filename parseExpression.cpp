@@ -15,7 +15,7 @@
 //   * 幂的指数必须是非负整数（不支持 x^-1 等）。
 //   * 除号右侧必须是（可带一元负号的）非零常数（不支持 x/(x+1)、x/0）。
 //   * 数字不带正负号，正负由 Negate 节点表达；数字范围限制在 long long 内。
-//   * 仅“常数后面紧跟 x”可省略乘号（6x、-3x^2）；其余位置乘号不可省略。
+//   * 仅“常数后面紧跟 x”可省略乘号（6x、-3x^2、2*3x、x*2x）；其余位置乘号不可省略。
 
 #include "core.h"
 
@@ -31,6 +31,17 @@ bool isNumericConstant(const ExprNode* n) {
     if (n == nullptr) return false;
     if (n->kind == NodeKind::Number) return true;
     if (n->kind == NodeKind::Negate) return isNumericConstant(n->left.get());
+    return false;
+}
+
+// 判断节点“最右侧因子”是否为纯数值常量。
+// 乘除左结合，lhs 最右侧的因子正是紧挨着后面 x 的那一项；
+// 它必须是常数才允许省略乘号，于是 2*3x、x*2x 也能正确解析。
+bool rightmostIsNumericConstant(const ExprNode* n) {
+    if (n == nullptr) return false;
+    if (n->kind == NodeKind::Number) return true;
+    if (n->kind == NodeKind::Negate) return rightmostIsNumericConstant(n->left.get());
+    if (n->kind == NodeKind::Multiply) return rightmostIsNumericConstant(n->right.get());
     return false;
 }
 
@@ -146,8 +157,8 @@ private:
                     throw CalcError("除数不能为 0", ep);
                 }
                 lhs = makeBinary(NodeKind::Divide, std::move(lhs), std::move(rhs), p);
-            } else if (c == 'x' && isNumericConstant(lhs.get())) {
-                // 省略乘号：常数后面紧跟 x，如 6x、-3x^2。
+            } else if (c == 'x' && rightmostIsNumericConstant(lhs.get())) {
+                // 省略乘号：常数后面紧跟 x，如 6x、-3x^2、2*3x、x*2x。
                 std::size_t p =
                     lhs->position != CalcError::noPosition ? lhs->position : pos_;
                 ExprTree rhs = parseUnary();
