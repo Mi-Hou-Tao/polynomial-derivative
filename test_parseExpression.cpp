@@ -88,6 +88,63 @@ void testNeg3x2() {
     std::cout << "-3x^2 passed\n";
 }
 
+// ---- 第三轮：乘法优先级、左右结合、括号、省略乘号 ----
+
+// 乘除优先级高于加减：x+x*x == x + (x*x)
+void testPrecedenceAddMul() {
+    ExprTree t = parseOrDie("x+x*x");
+    assert(t->kind == NodeKind::Add);
+    assert(isVariable(t->left.get()));
+    assert(t->right != nullptr && t->right->kind == NodeKind::Multiply);
+    assert(isVariable(t->right->left.get()));
+    assert(isVariable(t->right->right.get()));
+    std::cout << "x+x*x passed\n";
+}
+
+// 显式乘号 + 右侧括号：x*(x+1) == x * (x+1)
+void testParenExplicitRight() {
+    ExprTree t = parseOrDie("x*(x+1)");
+    assert(t->kind == NodeKind::Multiply);
+    assert(isVariable(t->left.get()));
+    assert(t->right != nullptr && t->right->kind == NodeKind::Add);
+    assert(isVariable(t->right->left.get()));
+    assert(isNumber(t->right->right.get(), 1));
+    std::cout << "x*(x+1) passed\n";
+}
+
+// 左侧括号 + 显式乘号：(x+1)*x == (x+1) * x
+void testParenExplicitLeft() {
+    ExprTree t = parseOrDie("(x+1)*x");
+    assert(t->kind == NodeKind::Multiply);
+    assert(t->left != nullptr && t->left->kind == NodeKind::Add);
+    assert(isVariable(t->left->left.get()));
+    assert(isNumber(t->left->right.get(), 1));
+    assert(isVariable(t->right.get()));
+    std::cout << "(x+1)*x passed\n";
+}
+
+// 减法左结合：x-x-x == (x-x)-x
+void testLeftAssocSubtract() {
+    ExprTree t = parseOrDie("x-x-x");
+    assert(t->kind == NodeKind::Subtract);
+    assert(t->left != nullptr && t->left->kind == NodeKind::Subtract);
+    assert(isVariable(t->left->left.get()));
+    assert(isVariable(t->left->right.get()));
+    assert(isVariable(t->right.get()));
+    std::cout << "x-x-x passed\n";
+}
+
+// 除法左结合（右侧为常数）：x/2/3 == (x/2)/3
+void testLeftAssocDivide() {
+    ExprTree t = parseOrDie("x/2/3");
+    assert(t->kind == NodeKind::Divide);
+    assert(t->left != nullptr && t->left->kind == NodeKind::Divide);
+    assert(isVariable(t->left->left.get()));
+    assert(isNumber(t->left->right.get(), 2));
+    assert(isNumber(t->right.get(), 3));
+    std::cout << "x/2/3 passed\n";
+}
+
 // 只有“常数紧跟 x”可省略乘号，这些写法仍应被拒绝。
 void testStillRejected() {
     const char* bad[] = {"x2", "xx", "2 3x", "2(x+1)",
@@ -113,6 +170,11 @@ int main() {
     test2TimesNeg3x();
     testChainedImplicit();
     testNeg3x2();
+    testPrecedenceAddMul();
+    testParenExplicitRight();
+    testParenExplicitLeft();
+    testLeftAssocSubtract();
+    testLeftAssocDivide();
     testStillRejected();
     std::cout << "All parseExpression tests passed.\n";
     return 0;
