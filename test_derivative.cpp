@@ -96,4 +96,66 @@ int main()
 
     std::cout << "Addition test passed.\n";
     std::cout << "Subtraction test passed.\n";
+
+        // 测试乘法求导：x*(x+3)
+    ExprNode product;
+    product.kind = NodeKind::Multiply;
+
+    // 左子树：x
+    product.left = std::make_unique<ExprNode>();
+    product.left->kind = NodeKind::Variable;
+
+    // 右子树：x+3
+    product.right = std::make_unique<ExprNode>();
+    product.right->kind = NodeKind::Add;
+
+    product.right->left = std::make_unique<ExprNode>();
+    product.right->left->kind = NodeKind::Variable;
+
+    product.right->right = std::make_unique<ExprNode>();
+    product.right->right->value.numerator = 3;
+
+    // 执行求导
+    auto tree = differentiate(product);
+
+    // 检查根节点
+    assert(tree && tree->kind == NodeKind::Add);
+
+    const auto& a = tree->left;
+    const auto& b = tree->right;
+
+    // 检查两个乘法节点
+    assert(a && a->kind == NodeKind::Multiply);
+    assert(b && b->kind == NodeKind::Multiply);
+
+    // 检查左子树：1*(x+3)
+    assert(a->left && a->left->kind == NodeKind::Number);
+    assert(a->left->value.numerator == 1);
+
+    assert(a->right && a->right->kind == NodeKind::Add);
+    assert(a->right->left &&
+           a->right->left->kind == NodeKind::Variable);
+
+    assert(a->right->right &&
+           a->right->right->value.numerator == 3);
+
+    // 检查右子树：x*(1+0)
+    assert(b->left && b->left->kind == NodeKind::Variable);
+    assert(b->right && b->right->kind == NodeKind::Add);
+
+    assert(b->right->left &&
+           b->right->left->value.numerator == 1);
+
+    assert(b->right->right &&
+           b->right->right->value.numerator == 0);
+
+    // 检查深拷贝是否成功
+    assert(b->left.get() != product.left.get());
+    assert(a->right.get() != product.right.get());
+
+    // 修改新树，验证原树没有受到影响
+    a->right->right->value.numerator = 99;
+    assert(product.right->right->value.numerator == 3);
+
+    std::cout << "Product test passed.\n";
 }
