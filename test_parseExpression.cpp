@@ -17,6 +17,14 @@ bool isVariable(const ExprNode* n) {
     return n != nullptr && n->kind == NodeKind::Variable;
 }
 
+bool isPower(const ExprNode* n) {
+    return n != nullptr && n->kind == NodeKind::Power;
+}
+
+bool isNegate(const ExprNode* n) {
+    return n != nullptr && n->kind == NodeKind::Negate;
+}
+
 // 解析成功则返回树；失败则让 assert 触发（解析不该抛异常）。
 ExprTree parseOrDie(const std::string& input) {
     ExprTree tree = parseExpression(input);
@@ -161,6 +169,168 @@ void testStillRejected() {
     std::cout << "error cases passed\n";
 }
 
+// ---- 第四轮：幂运算、一元负号、括号嵌套、运算优先级 ----
+
+void testPowerBasic() {
+    ExprTree t = parseOrDie("x^2");
+    assert(isPower(t.get()));
+    assert(isVariable(t->left.get()));
+    assert(isNumber(t->right.get(), 2));
+    std::cout << "x^2 passed\n";
+}
+
+void testPowerZeroExponent() {
+    ExprTree t = parseOrDie("x^0");
+    assert(isPower(t.get()));
+    assert(isVariable(t->left.get()));
+    assert(isNumber(t->right.get(), 0));
+    std::cout << "x^0 passed\n";
+}
+
+void testPowerMultiDigit() {
+    ExprTree t = parseOrDie("x^10");
+    assert(isPower(t.get()));
+    assert(isVariable(t->left.get()));
+    assert(isNumber(t->right.get(), 10));
+    std::cout << "x^10 passed\n";
+}
+
+void testPowerNumberBase() {
+    ExprTree t = parseOrDie("2^3");
+    assert(isPower(t.get()));
+    assert(isNumber(t->left.get(), 2));
+    assert(isNumber(t->right.get(), 3));
+    std::cout << "2^3 passed\n";
+}
+
+void testNegateVariable() {
+    ExprTree t = parseOrDie("-x");
+    assert(isNegate(t.get()));
+    assert(isVariable(t->left.get()));
+    std::cout << "-x passed\n";
+}
+
+void testNegateNegateParen() {
+    ExprTree t = parseOrDie("-(-x)");
+    assert(isNegate(t.get()));
+    assert(isNegate(t->left.get()));
+    assert(isVariable(t->left->left.get()));
+    std::cout << "-(-x) passed\n";
+}
+
+void testNegateParenExpr() {
+    ExprTree t = parseOrDie("-(x+1)");
+    assert(isNegate(t.get()));
+    assert(t->left && t->left->kind == NodeKind::Add);
+    assert(isVariable(t->left->left.get()));
+    assert(isNumber(t->left->right.get(), 1));
+    std::cout << "-(x+1) passed\n";
+}
+
+// -x^2 解析为 -(x^2)：幂的优先级高于一元负号
+void testNegatePower() {
+    ExprTree t = parseOrDie("-x^2");
+    assert(isNegate(t.get()));
+    assert(isPower(t->left.get()));
+    assert(isVariable(t->left->left.get()));
+    assert(isNumber(t->left->right.get(), 2));
+    std::cout << "-x^2 passed\n";
+}
+
+void testUnaryNegateInMul() {
+    ExprTree t = parseOrDie("x*-x");
+    assert(t->kind == NodeKind::Multiply);
+    assert(isVariable(t->left.get()));
+    assert(isNegate(t->right.get()));
+    assert(isVariable(t->right->left.get()));
+    std::cout << "x*-x passed\n";
+}
+
+void testPrecedenceMulPower() {
+    ExprTree t = parseOrDie("2*x^2");
+    assert(t->kind == NodeKind::Multiply);
+    assert(isNumber(t->left.get(), 2));
+    assert(isPower(t->right.get()));
+    assert(isVariable(t->right->left.get()));
+    assert(isNumber(t->right->right.get(), 2));
+    std::cout << "2*x^2 passed\n";
+}
+
+void testNegatePowerMul() {
+    ExprTree t = parseOrDie("-x^2*3");
+    assert(t->kind == NodeKind::Multiply);
+    assert(isNegate(t->left.get()));
+    assert(isPower(t->left->left.get()));
+    assert(isNumber(t->left->left->right.get(), 2));
+    assert(isNumber(t->right.get(), 3));
+    std::cout << "-x^2*3 passed\n";
+}
+
+void testPrecedenceParenPower() {
+    ExprTree t = parseOrDie("(2*x)^2");
+    assert(isPower(t.get()));
+    assert(t->left && t->left->kind == NodeKind::Multiply);
+    assert(isNumber(t->left->left.get(), 2));
+    assert(isVariable(t->left->right.get()));
+    assert(isNumber(t->right.get(), 2));
+    std::cout << "(2*x)^2 passed\n";
+}
+
+void testPrecedenceAddPower() {
+    ExprTree t = parseOrDie("x+x^2");
+    assert(t->kind == NodeKind::Add);
+    assert(isVariable(t->left.get()));
+    assert(isPower(t->right.get()));
+    assert(isVariable(t->right->left.get()));
+    assert(isNumber(t->right->right.get(), 2));
+    std::cout << "x+x^2 passed\n";
+}
+
+void testNestedParen() {
+    ExprTree t = parseOrDie("((x+1))");
+    assert(t->kind == NodeKind::Add);
+    assert(isVariable(t->left.get()));
+    assert(isNumber(t->right.get(), 1));
+    std::cout << "((x+1)) passed\n";
+}
+
+void testNestedParen2() {
+    ExprTree t = parseOrDie("((2*x)+1)");
+    assert(t->kind == NodeKind::Add);
+    assert(t->left && t->left->kind == NodeKind::Multiply);
+    assert(isNumber(t->left->left.get(), 2));
+    assert(isVariable(t->left->right.get()));
+    assert(isNumber(t->right.get(), 1));
+    std::cout << "((2*x)+1) passed\n";
+}
+
+void testParenMultiply() {
+    ExprTree t = parseOrDie("(x+1)*(x-1)");
+    assert(t->kind == NodeKind::Multiply);
+    assert(t->left && t->left->kind == NodeKind::Add);
+    assert(isVariable(t->left->left.get()));
+    assert(isNumber(t->left->right.get(), 1));
+    assert(t->right && t->right->kind == NodeKind::Subtract);
+    assert(isVariable(t->right->left.get()));
+    assert(isNumber(t->right->right.get(), 1));
+    std::cout << "(x+1)*(x-1) passed\n";
+}
+
+void testStillRejectedRound4() {
+    const char* bad[] = {"x^-1", "x^", "x^2^3", "x^a", "x^ 2",
+                         "(x+1", "x)", "x^x"};
+    for (const char* s : bad) {
+        bool threw = false;
+        try {
+            parseExpression(s);
+        } catch (const CalcError&) {
+            threw = true;
+        }
+        assert(threw && "应当拒绝的写法却被接受");
+    }
+    std::cout << "round4 error cases passed\n";
+}
+
 }  // namespace
 
 int main() {
@@ -176,6 +346,23 @@ int main() {
     testLeftAssocSubtract();
     testLeftAssocDivide();
     testStillRejected();
+    testPowerBasic();
+    testPowerZeroExponent();
+    testPowerMultiDigit();
+    testPowerNumberBase();
+    testNegateVariable();
+    testNegateNegateParen();
+    testNegateParenExpr();
+    testNegatePower();
+    testUnaryNegateInMul();
+    testPrecedenceMulPower();
+    testNegatePowerMul();
+    testPrecedenceParenPower();
+    testPrecedenceAddPower();
+    testNestedParen();
+    testNestedParen2();
+    testParenMultiply();
+    testStillRejectedRound4();
     std::cout << "All parseExpression tests passed.\n";
     return 0;
 }
