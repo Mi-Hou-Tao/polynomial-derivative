@@ -1,6 +1,7 @@
 #include "core.h"
+#include <climits>
 
-// 将常数、变量及加减法表达式树转换为规范多项式。
+// 按后序遍历的次序处理表达式树，先求左右子树，再处理根结点。
 Polynomial toPolynomial(const ExprNode& expression)
 {
     switch (expression.kind)
@@ -32,24 +33,28 @@ Polynomial toPolynomial(const ExprNode& expression)
 
     case NodeKind::Add:
     case NodeKind::Subtract:
+    case NodeKind::Multiply:
     {
         if (!expression.left || !expression.right)
         {
-            throw CalcError("加减法节点缺少子节点", expression.position);
+            throw CalcError("二元运算结点缺少子结点", expression.position);
         }
 
-        // 先递归处理左右子树，再根据当前节点完成运算。
         Polynomial left = toPolynomial(*expression.left);
         Polynomial right = toPolynomial(*expression.right);
         if (expression.kind == NodeKind::Add)
         {
             return add(left, right);
         }
-        return subtract(left, right);
+        if (expression.kind == NodeKind::Subtract)
+        {
+            return subtract(left, right);
+        }
+        return multiply(left, right);
     }
 
     default:
-        throw CalcError("第二轮暂时只支持常数、变量、加法和减法",
+        throw CalcError("当前仅支持常数、变量、加法、减法和乘法",
                         expression.position);
     }
 }
@@ -159,7 +164,48 @@ Polynomial subtract(const Polynomial& a, const Polynomial& b)
     return result;
 }
 
-// 输入须符合 core.h 的规范约定：分数已约分，项按指数严格降序。
+// 多项式相乘：用一个多项式的每一项依次乘另一个多项式，再将各次的积相加。
+Polynomial multiply(const Polynomial& a, const Polynomial& b)
+{
+    Polynomial result;
+    if (a.empty() || b.empty())
+    {
+        return result;
+    }
+
+    // 两表均按指数降序排列，只需检查两个最高次项的指数之和。
+    if (a[0].exponent > INT_MAX - b[0].exponent)
+    {
+        throw CalcError("多项式的指数超出 int 范围");
+    }
+
+    // 取项数较少的表作外循环，减少归并次数。
+    if (a.size() > b.size())
+    {
+        return multiply(b, a);
+    }
+
+    Polynomial partial;
+    partial.reserve(b.size());
+    for (std::size_t i = 0; i < a.size(); ++i)
+    {
+        partial.clear();
+        for (std::size_t j = 0; j < b.size(); ++j)
+        {
+            // 单项式相乘，系数相乘，指数相加。
+            Term term;
+            term.coefficient = multiplyRational(a[i].coefficient, b[j].coefficient);
+            term.exponent = a[i].exponent + b[j].exponent;
+            partial.push_back(term);
+        }
+
+        // 各项指数都加上同一个数，仍为降序。归并时合并同类项，略去零系数项。
+        result = add(result, partial);
+    }
+    return result;
+}
+
+// 输入符合 core.h 的规范约定：分数已约分，项按指数严格降序。
 std::string formatPolynomial(const Polynomial& polynomial)
 {
     std::string result;

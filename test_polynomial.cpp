@@ -1,0 +1,133 @@
+// 岗位 C 独立测试：只需与 polynomial.cpp、D-rational.cpp 一起编译。
+#include "core.h"
+#include <climits>
+#include <iostream>
+#include <utility>
+
+namespace
+{
+// 先检查顺序表，再对照预期的输出。仅看字符串会漏掉表中的零系数项。
+void check(const std::string& name, const Polynomial& result,
+           const std::string& expected)
+{
+    for (std::size_t i = 0; i < result.size(); ++i)
+    {
+        const Term& term = result[i];
+        if (term.exponent < 0 || (i > 0 && result[i - 1].exponent <= term.exponent))
+        {
+            throw std::runtime_error(name + "：指数不符合严格降序要求");
+        }
+        const Rational& c = term.coefficient;
+        if (c.numerator == 0 || c.denominator <= 0 ||
+            makeRational(c.numerator, c.denominator).denominator != c.denominator)
+        {
+            throw std::runtime_error(name + "：存在零系数项或未规范的分数");
+        }
+    }
+
+    std::string actual = formatPolynomial(result);
+    if (actual != expected)
+    {
+        throw std::runtime_error(name + " 预期 " + expected + "，实际 " + actual);
+    }
+    std::cout << "PASS  " << name << " -> " << actual << '\n';
+}
+
+// 手工建立表达式树，便于单独测试多项式模块。
+ExprTree number(long long value)
+{
+    ExprTree tree = std::make_unique<ExprNode>();
+    tree->kind = NodeKind::Number;
+    tree->value = makeRational(value);
+    return tree;
+}
+
+ExprTree variable()
+{
+    ExprTree tree = std::make_unique<ExprNode>();
+    tree->kind = NodeKind::Variable;
+    return tree;
+}
+
+ExprTree operation(NodeKind kind, ExprTree left, ExprTree right)
+{
+    ExprTree tree = std::make_unique<ExprNode>();
+    tree->kind = kind;
+    tree->left = std::move(left);
+    tree->right = std::move(right);
+    return tree;
+}
+
+void testMultiply()
+{
+    Polynomial a = {{makeRational(1), 1}, {makeRational(1), 0}};
+    Polynomial b = {{makeRational(1), 1}, {makeRational(-1), 0}};
+    Polynomial zero;
+    check("(x+1)*(x+1)", multiply(a, a), "x^2+2x+1");
+    check("(x+1)*(x-1)", multiply(a, b), "x^2-1");
+    check("0*(x+1)", multiply(zero, a), "0");
+    check("(x+1)*0", multiply(a, zero), "0");
+
+    // 指数不连续，且第一个表的项数较多。
+    Polynomial p = {{makeRational(1), 3}, {makeRational(1), 1}, {makeRational(1), 0}};
+    Polynomial q = {{makeRational(-1), 1}, {makeRational(1), 0}};
+    check("(x^3+x+1)*(1-x)", multiply(p, q), "-x^4+x^3-x^2+1");
+
+    // 一次项的系数为 -1/2 + 1/2，抵消后只剩二次项和常数项。
+    Polynomial c = {{makeRational(1, 2), 1}, {makeRational(1, 3), 0}};
+    Polynomial d = {{makeRational(3, 2), 1}, {makeRational(-1), 0}};
+    check("(1/2x+1/3)*(3/2x-1)", multiply(c, d), "3/4x^2-1/3");
+}
+
+void testTree()
+{
+    ExprTree left = operation(NodeKind::Add, variable(), number(1));
+    ExprTree right = operation(NodeKind::Subtract, variable(), number(1));
+    ExprTree tree = operation(NodeKind::Multiply, std::move(left), std::move(right));
+    check("tree (x+1)*(x-1)", toPolynomial(*tree), "x^2-1");
+
+    // 整个表达式为 (x+1)*(x-1) - (x*x-1)，所有项都应抵消。
+    ExprTree square = operation(NodeKind::Multiply, variable(), variable());
+    ExprTree other = operation(NodeKind::Subtract, std::move(square), number(1));
+    ExprTree difference = operation(NodeKind::Subtract, std::move(tree), std::move(other));
+    check("(x+1)*(x-1)-(x*x-1)", toPolynomial(*difference), "0");
+
+    // 乘积 3*x 求导后，可能收到尚未化简的导数树。
+    ExprTree first = operation(NodeKind::Multiply, number(0), variable());
+    ExprTree second = operation(NodeKind::Multiply, number(3), number(1));
+    ExprTree sum = operation(NodeKind::Add, std::move(first), std::move(second));
+    check("0*x+3*1", toPolynomial(*sum), "3");
+}
+
+void testExponentOverflow()
+{
+    Polynomial a = {{makeRational(1), INT_MAX}};
+    Polynomial x = {{makeRational(1), 1}};
+    try
+    {
+        multiply(a, x);
+    }
+    catch (const CalcError&)
+    {
+        std::cout << "PASS  exponent overflow\n";
+        return;
+    }
+    throw std::runtime_error("指数溢出时应抛出 CalcError");
+}
+}
+
+int main()
+{
+    try
+    {
+        testMultiply();
+        testTree();
+        testExponentOverflow();
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << "FAIL  " << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}
