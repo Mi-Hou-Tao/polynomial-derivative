@@ -34,11 +34,11 @@ void check(const std::string& name, const Polynomial& result,
 }
 
 // 手工建立表达式树，便于单独测试多项式模块。
-ExprTree number(long long value)
+ExprTree number(long long value, long long denominator = 1)
 {
     ExprTree tree = std::make_unique<ExprNode>();
     tree->kind = NodeKind::Number;
-    tree->value = makeRational(value);
+    tree->value = makeRational(value, denominator);
     return tree;
 }
 
@@ -114,6 +114,85 @@ void testExponentOverflow()
     }
     throw std::runtime_error("指数溢出时应抛出 CalcError");
 }
+
+// 幂结点的右子树是指数，负号结点只有左子树。
+ExprTree power(ExprTree base, long long n)
+{
+    return operation(NodeKind::Power, std::move(base), number(n));
+}
+
+ExprTree negative(ExprTree child)
+{
+    return operation(NodeKind::Negate, std::move(child), nullptr);
+}
+
+void checkTree(const std::string& name, const ExprTree& tree, const std::string& expected)
+{
+    check(name, toPolynomial(*tree), expected);
+}
+
+void testPower()
+{
+    checkTree("0^0", power(number(0), 0), "1");
+    checkTree("x^0", power(variable(), 0), "1");
+    checkTree("x^1", power(variable(), 1), "x");
+    checkTree("(-1/2)^3", power(number(-1, 2), 3), "-1/8");
+    checkTree("(-2)^63", power(number(-2), 63), std::to_string(LLONG_MIN));
+
+    ExprTree zero = operation(NodeKind::Subtract, variable(), variable());
+    checkTree("(x-x)^3", power(std::move(zero), 3), "0");
+
+    ExprTree sum = operation(NodeKind::Add, variable(), number(1));
+    checkTree("(x+1)^3", power(std::move(sum), 3), "x^3+3x^2+3x+1");
+    checkTree("(-1)^LLONG_MAX", power(number(-1), LLONG_MAX), "-1");
+    checkTree("x^INT_MAX", power(variable(), INT_MAX), "x^" + std::to_string(INT_MAX));
+}
+
+void testNegate()
+{
+    checkTree("-0", negative(number(0)), "0");
+    checkTree("-(-x)", negative(negative(variable())), "x");
+    checkTree("-x^2", negative(power(variable(), 2)), "-x^2");
+    checkTree("(-x)^2", power(negative(variable()), 2), "x^2");
+
+    ExprTree difference = operation(NodeKind::Subtract, variable(), number(1));
+    ExprTree tree = negative(power(std::move(difference), 3));
+    checkTree("-(x-1)^3", tree, "-x^3+3x^2-3x+1");
+
+    ExprTree sum = operation(NodeKind::Add, variable(), number(1, 2));
+    checkTree("-(x+1/2)^2", negative(power(std::move(sum), 2)), "-x^2-x-1/4");
+}
+
+void checkError(const std::string& name, ExprTree tree)
+{
+    tree->position = 4;
+    try
+    {
+        toPolynomial(*tree);
+    }
+    catch (const CalcError& error)
+    {
+        if (error.position != tree->position)
+        {
+            throw std::runtime_error(name + " 的报错位置不正确");
+        }
+        std::cout << "PASS  " << name << '\n';
+        return;
+    }
+    throw std::runtime_error(name + " 应抛出 CalcError");
+}
+
+void testInvalidTree()
+{
+    checkError("missing operand", negative(nullptr));
+    checkError("extra operand", operation(NodeKind::Negate, variable(), number(1)));
+    checkError("missing base", power(nullptr, 0));
+    checkError("missing exponent", operation(NodeKind::Power, variable(), nullptr));
+    checkError("x^-1", power(variable(), -1));
+    checkError("x^x", operation(NodeKind::Power, variable(), variable()));
+    checkError("x^(1/2)", operation(NodeKind::Power, variable(), number(1, 2)));
+    checkError("degree overflow", power(power(variable(), 2), INT_MAX));
+}
 }
 
 int main()
@@ -123,6 +202,9 @@ int main()
         testMultiply();
         testTree();
         testExponentOverflow();
+        testPower();
+        testNegate();
+        testInvalidTree();
     }
     catch (const std::exception& error)
     {

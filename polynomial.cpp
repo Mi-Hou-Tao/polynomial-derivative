@@ -1,7 +1,29 @@
 #include "core.h"
 #include <climits>
 
-// 按后序遍历的次序处理表达式树，先求左右子树，再处理根结点。
+namespace
+{
+// 求多项式 p 的 n 次幂，调用时 n 为正整数。
+Polynomial positivePower(const Polynomial& p, long long n)
+{
+    if (n == 1 || p.empty())
+    {
+        return p;
+    }
+
+    // 设 k = n / 2，只递归求一次 p 的 k 次幂。
+    // n 为偶数时，p^(2k) = p^k * p^k。n 为奇数时，再乘一个 p。
+    Polynomial half = positivePower(p, n / 2);
+    Polynomial result = multiply(half, half);
+    if (n % 2 == 1)
+    {
+        result = multiply(result, p);
+    }
+    return result;
+}
+}
+
+// 按后序遍历的次序处理表达式树，先处理子树，再处理根结点。
 Polynomial toPolynomial(const ExprNode& expression)
 {
     switch (expression.kind)
@@ -53,9 +75,54 @@ Polynomial toPolynomial(const ExprNode& expression)
         return multiply(left, right);
     }
 
+    case NodeKind::Negate:
+    {
+        if (!expression.left || expression.right)
+        {
+            throw CalcError("一元负号结点应当只有左子树", expression.position);
+        }
+
+        // 空顺序表表示零多项式，利用 -p = 0 - p 对各项取反。
+        Polynomial zero;
+        Polynomial p = toPolynomial(*expression.left);
+        return subtract(zero, p);
+    }
+
+    case NodeKind::Power:
+    {
+        if (!expression.left || !expression.right)
+        {
+            throw CalcError("幂运算结点缺少底数或指数", expression.position);
+        }
+
+        // 右子树必须是表示非负整数的叶结点。
+        const ExprNode& exponent = *expression.right;
+        if (exponent.kind != NodeKind::Number || exponent.left || exponent.right ||
+            exponent.value.denominator != 1 || exponent.value.numerator < 0)
+        {
+            throw CalcError("指数必须是非负整数", expression.position);
+        }
+
+        const long long n = exponent.value.numerator;
+        if (n == 0)
+        {
+            // 按 core.h 的约定，零次幂恒为 1，包括 0^0。
+            Polynomial one;
+            one.push_back({makeRational(1), 0});
+            return one;
+        }
+
+        Polynomial base = toPolynomial(*expression.left);
+        // 首项指数为最高次数。先用除法判断次数乘以 n 是否越界。
+        if (!base.empty() && base[0].exponent > INT_MAX / n)
+        {
+            throw CalcError("多项式的指数超出 int 范围", expression.position);
+        }
+        return positivePower(base, n);
+    }
+
     default:
-        throw CalcError("当前仅支持常数、变量、加法、减法和乘法",
-                        expression.position);
+        throw CalcError("当前不支持此运算结点", expression.position);
     }
 }
 
@@ -164,7 +231,7 @@ Polynomial subtract(const Polynomial& a, const Polynomial& b)
     return result;
 }
 
-// 多项式相乘：用一个多项式的每一项依次乘另一个多项式，再将各次的积相加。
+// 多项式相乘
 Polynomial multiply(const Polynomial& a, const Polynomial& b)
 {
     Polynomial result;
