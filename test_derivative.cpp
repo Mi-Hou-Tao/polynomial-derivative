@@ -1,161 +1,218 @@
 #include "core.h"
 #include <cassert>
 #include <iostream>
+#include <utility>
+
+using K = NodeKind;
+
+// 创建测试节点
+ExprTree make(K kind,
+              ExprTree left = nullptr,
+              ExprTree right = nullptr)
+{
+    auto p = std::make_unique<ExprNode>();
+
+    p->kind = kind;
+    p->left = std::move(left);
+    p->right = std::move(right);
+    p->position = 5;
+
+    return p;
+}
+
+// 创建数字节点
+ExprTree num(long long n)
+{
+    auto p = make(K::Number);
+    p->value.numerator = n;
+
+    return p;
+}
+
+// 创建变量节点
+ExprTree x()
+{
+    return make(K::Variable);
+}
+
+// 检查数字节点
+void check(const ExprTree& p, long long n)
+{
+    assert(p && p->kind == K::Number);
+    assert(p->value.numerator == n);
+    assert(p->value.denominator == 1);
+}
+
+// 检查异常
+void rejects(const ExprTree& p)
+{
+    try
+    {
+        differentiate(*p);
+        assert(false);
+    }
+    catch (const CalcError& error)
+    {
+        assert(error.position == 5);
+    }
+}
 
 int main()
 {
-    ExprNode number;
-    number.value.numerator = 7;
+    // 1. 常数求导
+    auto c = num(7);
 
-    ExprTree result = differentiate(number);
+    check(differentiate(*c), 0);
+    check(c, 7);
 
-    assert(result != nullptr);
-    assert(result->kind == NodeKind::Number);
-    assert(result->value.numerator == 0);
-    assert(result->value.denominator == 1);
-    assert(number.value.numerator == 7);
-    assert(number.value.denominator == 1);
+    // 2. 变量求导
+    check(differentiate(*x()), 1);
 
-    ExprNode variable;
-    variable.kind = NodeKind::Variable;
+    // 3. 加法求导：x+3
+    auto sum = differentiate(
+        *make(K::Add, x(), num(3))
+    );
 
-    ExprTree variableResult = differentiate(variable);
+    assert(sum && sum->kind == K::Add);
+    check(sum->left, 1);
+    check(sum->right, 0);
 
-    assert(variableResult->kind == NodeKind::Number);
-    assert(variableResult->value.numerator == 1);
-    assert(variableResult->value.denominator == 1);
-    assert(variable.kind == NodeKind::Variable);
+    // 4. 减法求导：3-x
+    auto diff = differentiate(
+        *make(K::Subtract, num(3), x())
+    );
 
-    std::cout << "Constant test passed.\n";
+    assert(diff && diff->kind == K::Subtract);
+    check(diff->left, 0);
+    check(diff->right, 1);
 
-    ExprNode negation;
-    negation.kind = NodeKind::Negate;
-    negation.position = 0;
-    negation.left = std::make_unique<ExprNode>();
-    negation.left->kind = NodeKind::Variable;
+    // 5. 乘法求导：x*(x+3)
+    auto product = make(
+        K::Multiply,
+        x(),
+        make(K::Add, x(), num(3))
+    );
 
-    try
-    {
-        differentiate(negation);
-        assert(false);
-    }
-    catch (const CalcError &error)
-    {
-        std::cout << "Caught: " << error.what() << '\n';
-        assert(error.position == 0);
-    }
+    auto d = differentiate(*product);
 
-    ExprNode addition;
-    addition.kind = NodeKind::Add;
-    addition.left = std::make_unique<ExprNode>();
-    addition.left->kind = NodeKind::Variable;
-    addition.right = std::make_unique<ExprNode>();
-    addition.right->value.numerator = 3;
+    assert(d && d->kind == K::Add);
 
+    assert(d->left &&
+           d->left->kind == K::Multiply);
 
-    ExprTree addResult = differentiate(addition);
-    // 先确认节点存在，才能访问节点内容
-    assert(addResult != nullptr);
-    assert(addResult->left != nullptr);
-    assert(addResult->right != nullptr);
+    assert(d->right &&
+           d->right->kind == K::Multiply);
 
-    // 检查新树的根节点和左节点
-    assert(addResult->kind == NodeKind::Add);
-    assert(addResult->left->value.numerator == 1);  
-    assert(addResult->right->value.numerator == 0);
-    assert(addition.left->kind == NodeKind::Variable);
-    assert(addition.right->value.numerator == 3);
+    check(d->left->left, 1);
 
-    ExprNode subtraction;
-    subtraction.kind = NodeKind::Subtract;
+    auto& copy = d->left->right;
 
-    subtraction.left = std::make_unique<ExprNode>();
-    subtraction.left->value.numerator = 3;
+    assert(copy && copy->kind == K::Add);
 
-    subtraction.right = std::make_unique<ExprNode>();
-    subtraction.right->kind = NodeKind::Variable;
+    assert(copy->left &&
+           copy->left->kind == K::Variable);
 
-    ExprTree subResult = differentiate(subtraction);
+    check(copy->right, 3);
 
+    assert(d->right->left &&
+           d->right->left->kind == K::Variable);
 
-    assert(subResult != nullptr);
-    assert(subResult->left != nullptr);
-    assert(subResult->right != nullptr);
+    assert(d->right->left.get() != product->left.get());
 
-    assert(subResult->kind == NodeKind::Subtract);
-    assert(subResult->left->kind == NodeKind::Number);
-    assert(subResult->left->value.numerator == 0);
-    assert(subResult->left->value.denominator == 1);
-    assert(subResult->right->kind == NodeKind::Number);
-    assert(subResult->right->value.numerator == 1);
-    assert(subResult->right->value.denominator == 1);
+    assert(d->right->right &&
+           d->right->right->kind == K::Add);
 
-    assert(subtraction.kind == NodeKind::Subtract);
-    assert(subtraction.left->value.numerator == 3);
-    assert(subtraction.right->kind == NodeKind::Variable);
+    check(d->right->right->left, 1);
+    check(d->right->right->right, 0);
 
-    std::cout << "Addition test passed.\n";
-    std::cout << "Subtraction test passed.\n";
+    // 6. 深拷贝测试
+    copy->right->value.numerator = 99;
 
-        // 测试乘法求导：x*(x+3)
-    ExprNode product;
-    product.kind = NodeKind::Multiply;
+    check(product->right->right, 3);
 
-    // 左子树：x
-    product.left = std::make_unique<ExprNode>();
-    product.left->kind = NodeKind::Variable;
+    // 7. 一元负号求导：-x
+    auto neg = differentiate(
+        *make(K::Negate, x())
+    );
 
-    // 右子树：x+3
-    product.right = std::make_unique<ExprNode>();
-    product.right->kind = NodeKind::Add;
+    assert(neg && neg->kind == K::Negate);
+    assert(!neg->right);
 
-    product.right->left = std::make_unique<ExprNode>();
-    product.right->left->kind = NodeKind::Variable;
+    check(neg->left, 1);
 
-    product.right->right = std::make_unique<ExprNode>();
-    product.right->right->value.numerator = 3;
+    // 8. 零次幂求导：x^0
+    check(
+        differentiate(*make(K::Power, x(), num(0))),
+        0
+    );
 
-    // 执行求导
-    auto tree = differentiate(product);
+    // 9. 一次幂求导：x^1
+    check(
+        differentiate(*make(K::Power, x(), num(1))),
+        1
+    );
 
-    // 检查根节点
-    assert(tree && tree->kind == NodeKind::Add);
+    // 10. 复合幂运算求导：(2x)^3
+    auto base = make(K::Multiply, num(2), x());
 
-    const auto& a = tree->left;
-    const auto& b = tree->right;
+    auto original = make(
+        K::Power,
+        std::move(base),
+        num(3)
+    );
 
-    // 检查两个乘法节点
-    assert(a && a->kind == NodeKind::Multiply);
-    assert(b && b->kind == NodeKind::Multiply);
+    auto result = differentiate(*original);
 
-    // 检查左子树：1*(x+3)
-    assert(a->left && a->left->kind == NodeKind::Number);
-    assert(a->left->value.numerator == 1);
+    assert(result && result->kind == K::Multiply);
 
-    assert(a->right && a->right->kind == NodeKind::Add);
-    assert(a->right->left &&
-           a->right->left->kind == NodeKind::Variable);
+    auto& factor = result->left;
 
-    assert(a->right->right &&
-           a->right->right->value.numerator == 3);
+    assert(factor && factor->kind == K::Multiply);
 
-    // 检查右子树：x*(1+0)
-    assert(b->left && b->left->kind == NodeKind::Variable);
-    assert(b->right && b->right->kind == NodeKind::Add);
+    check(factor->left, 3);
 
-    assert(b->right->left &&
-           b->right->left->value.numerator == 1);
+    auto& power = factor->right;
 
-    assert(b->right->right &&
-           b->right->right->value.numerator == 0);
+    assert(power && power->kind == K::Power);
 
-    // 检查深拷贝是否成功
-    assert(b->left.get() != product.left.get());
-    assert(a->right.get() != product.right.get());
+    check(power->right, 2);
 
-    // 修改新树，验证原树没有受到影响
-    a->right->right->value.numerator = 99;
-    assert(product.right->right->value.numerator == 3);
+    assert(power->left &&
+           power->left->kind == K::Multiply);
 
-    std::cout << "Product test passed.\n";
+    assert(power->left.get() != original->left.get());
+
+    check(power->left->left, 2);
+
+    // 原树指数仍然为3
+    check(original->right, 3);
+
+    // 检查内部函数的导数
+    auto& inner = result->right;
+
+    assert(inner && inner->kind == K::Add);
+
+    assert(inner->right &&
+           inner->right->kind == K::Multiply);
+
+    check(inner->right->left, 2);
+    check(inner->right->right, 1);
+
+    // 11. 异常测试
+
+    // 缺少操作数
+    rejects(make(K::Negate));
+
+    // 负指数
+    rejects(make(K::Power, x(), num(-2)));
+
+    // 变量指数
+    rejects(make(K::Power, x(), x()));
+
+    // 暂未支持的除法
+    rejects(make(K::Divide, x(), num(2)));
+
+    std::cout << "All derivative tests passed.\n";
+
+    return 0;
 }
