@@ -1,6 +1,3 @@
-// 岗位 A 测试：parseExpression 的解析正确性。
-// 第二轮重点：2*3x、x*2x 这类“显式 * 后接省略乘号”的解析。
-// 与正式程序（D-main）分开构建、分开运行；本文件自带 main。
 #include "core.h"
 
 #include <cassert>
@@ -25,10 +22,13 @@ bool isNegate(const ExprNode* n) {
     return n != nullptr && n->kind == NodeKind::Negate;
 }
 
-// 解析成功则返回树；失败则让 assert 触发（解析不该抛异常）。
+bool isDivide(const ExprNode* n) {
+    return n != nullptr && n->kind == NodeKind::Divide;
+}
+
 ExprTree parseOrDie(const std::string& input) {
     ExprTree tree = parseExpression(input);
-    assert(tree != nullptr && "解析结果不应为空");
+    assert(tree != nullptr);
     return tree;
 }
 
@@ -60,7 +60,6 @@ void testXTimes2x() {
     std::cout << "x*2x passed\n";
 }
 
-// 显式 * 后接省略乘号，且常数带一元负号：2*-3x == (2 * -3) * x
 void test2TimesNeg3x() {
     ExprTree t = parseOrDie("2*-3x");
     assert(t->kind == NodeKind::Multiply);
@@ -72,7 +71,6 @@ void test2TimesNeg3x() {
     std::cout << "2*-3x passed\n";
 }
 
-// 链式省略乘号：3x*2x == ((3 * x) * 2) * x
 void testChainedImplicit() {
     ExprTree t = parseOrDie("3x*2x");
     assert(t->kind == NodeKind::Multiply);
@@ -96,9 +94,6 @@ void testNeg3x2() {
     std::cout << "-3x^2 passed\n";
 }
 
-// ---- 第三轮：乘法优先级、左右结合、括号、省略乘号 ----
-
-// 乘除优先级高于加减：x+x*x == x + (x*x)
 void testPrecedenceAddMul() {
     ExprTree t = parseOrDie("x+x*x");
     assert(t->kind == NodeKind::Add);
@@ -109,7 +104,6 @@ void testPrecedenceAddMul() {
     std::cout << "x+x*x passed\n";
 }
 
-// 显式乘号 + 右侧括号：x*(x+1) == x * (x+1)
 void testParenExplicitRight() {
     ExprTree t = parseOrDie("x*(x+1)");
     assert(t->kind == NodeKind::Multiply);
@@ -120,7 +114,6 @@ void testParenExplicitRight() {
     std::cout << "x*(x+1) passed\n";
 }
 
-// 左侧括号 + 显式乘号：(x+1)*x == (x+1) * x
 void testParenExplicitLeft() {
     ExprTree t = parseOrDie("(x+1)*x");
     assert(t->kind == NodeKind::Multiply);
@@ -131,7 +124,6 @@ void testParenExplicitLeft() {
     std::cout << "(x+1)*x passed\n";
 }
 
-// 减法左结合：x-x-x == (x-x)-x
 void testLeftAssocSubtract() {
     ExprTree t = parseOrDie("x-x-x");
     assert(t->kind == NodeKind::Subtract);
@@ -142,7 +134,6 @@ void testLeftAssocSubtract() {
     std::cout << "x-x-x passed\n";
 }
 
-// 除法左结合（右侧为常数）：x/2/3 == (x/2)/3
 void testLeftAssocDivide() {
     ExprTree t = parseOrDie("x/2/3");
     assert(t->kind == NodeKind::Divide);
@@ -153,7 +144,6 @@ void testLeftAssocDivide() {
     std::cout << "x/2/3 passed\n";
 }
 
-// 只有“常数紧跟 x”可省略乘号，这些写法仍应被拒绝。
 void testStillRejected() {
     const char* bad[] = {"x2", "xx", "2 3x", "2(x+1)",
                          "2/3x", "x/2x", "2*3/2x"};
@@ -164,12 +154,10 @@ void testStillRejected() {
         } catch (const CalcError&) {
             threw = true;
         }
-        assert(threw && "应当拒绝的写法却被接受");
+        assert(threw);
     }
     std::cout << "error cases passed\n";
 }
-
-// ---- 第四轮：幂运算、一元负号、括号嵌套、运算优先级 ----
 
 void testPowerBasic() {
     ExprTree t = parseOrDie("x^2");
@@ -227,7 +215,6 @@ void testNegateParenExpr() {
     std::cout << "-(x+1) passed\n";
 }
 
-// -x^2 解析为 -(x^2)：幂的优先级高于一元负号
 void testNegatePower() {
     ExprTree t = parseOrDie("-x^2");
     assert(isNegate(t.get()));
@@ -326,9 +313,101 @@ void testStillRejectedRound4() {
         } catch (const CalcError&) {
             threw = true;
         }
-        assert(threw && "应当拒绝的写法却被接受");
+        assert(threw);
     }
     std::cout << "round4 error cases passed\n";
+}
+
+void testDivNegativeDenominator() {
+    ExprTree t = parseOrDie("x/-2");
+    assert(isDivide(t.get()));
+    assert(isVariable(t->left.get()));
+    assert(isNegate(t->right.get()));
+    assert(isNumber(t->right->left.get(), 2));
+    std::cout << "x/-2 passed\n";
+}
+
+void testDivParenNegativeDenominator() {
+    ExprTree t = parseOrDie("x/(-2)");
+    assert(isDivide(t.get()));
+    assert(isVariable(t->left.get()));
+    assert(isNegate(t->right.get()));
+    assert(isNumber(t->right->left.get(), 2));
+    std::cout << "x/(-2) passed\n";
+}
+
+void testDivMulLeftAssoc() {
+    ExprTree t = parseOrDie("x/2*3");
+    assert(t->kind == NodeKind::Multiply);
+    assert(isDivide(t->left.get()));
+    assert(isVariable(t->left->left.get()));
+    assert(isNumber(t->left->right.get(), 2));
+    assert(isNumber(t->right.get(), 3));
+    std::cout << "x/2*3 passed\n";
+}
+
+void testMulDivLeftAssoc() {
+    ExprTree t = parseOrDie("x*2/3");
+    assert(isDivide(t.get()));
+    assert(t->left && t->left->kind == NodeKind::Multiply);
+    assert(isVariable(t->left->left.get()));
+    assert(isNumber(t->left->right.get(), 2));
+    assert(isNumber(t->right.get(), 3));
+    std::cout << "x*2/3 passed\n";
+}
+
+void testAddDivPrecedence() {
+    ExprTree t = parseOrDie("x+2/3");
+    assert(t->kind == NodeKind::Add);
+    assert(isVariable(t->left.get()));
+    assert(isDivide(t->right.get()));
+    assert(isNumber(t->right->left.get(), 2));
+    assert(isNumber(t->right->right.get(), 3));
+    std::cout << "x+2/3 passed\n";
+}
+
+void testPowerDivPrecedence() {
+    ExprTree t = parseOrDie("x^2/2");
+    assert(isDivide(t.get()));
+    assert(isPower(t->left.get()));
+    assert(isVariable(t->left->left.get()));
+    assert(isNumber(t->left->right.get(), 2));
+    assert(isNumber(t->right.get(), 2));
+    std::cout << "x^2/2 passed\n";
+}
+
+void testNegateDiv() {
+    ExprTree t = parseOrDie("-x/2");
+    assert(isDivide(t.get()));
+    assert(isNegate(t->left.get()));
+    assert(isVariable(t->left->left.get()));
+    assert(isNumber(t->right.get(), 2));
+    std::cout << "-x/2 passed\n";
+}
+
+void testParenDiv() {
+    ExprTree t = parseOrDie("(x+1)/2");
+    assert(isDivide(t.get()));
+    assert(t->left && t->left->kind == NodeKind::Add);
+    assert(isVariable(t->left->left.get()));
+    assert(isNumber(t->left->right.get(), 1));
+    assert(isNumber(t->right.get(), 2));
+    std::cout << "(x+1)/2 passed\n";
+}
+
+void testRejectIllegalDenominator() {
+    const char* bad[] = {"x/0", "x/-0", "x/(x+1)", "x/x",
+                         "x/(2*3)", "x/2^2", "x/"};
+    for (const char* s : bad) {
+        bool threw = false;
+        try {
+            parseExpression(s);
+        } catch (const CalcError&) {
+            threw = true;
+        }
+        assert(threw);
+    }
+    std::cout << "illegal denominator cases passed\n";
 }
 
 }  // namespace
@@ -363,6 +442,15 @@ int main() {
     testNestedParen2();
     testParenMultiply();
     testStillRejectedRound4();
+    testDivNegativeDenominator();
+    testDivParenNegativeDenominator();
+    testDivMulLeftAssoc();
+    testMulDivLeftAssoc();
+    testAddDivPrecedence();
+    testPowerDivPrecedence();
+    testNegateDiv();
+    testParenDiv();
+    testRejectIllegalDenominator();
     std::cout << "All parseExpression tests passed.\n";
     return 0;
 }
