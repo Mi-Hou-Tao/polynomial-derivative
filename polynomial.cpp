@@ -21,6 +21,22 @@ Polynomial positivePower(const Polynomial& p, long long n)
     }
     return result;
 }
+
+// 除号右边只能是常数，常数外面可以有一元负号。
+// 直接检查右子树的结构，避免把 1+2 这样的表达式当成常数结点。
+Rational readDivisor(const ExprNode& node)
+{
+    if (node.kind == NodeKind::Number && !node.left && !node.right)
+    {
+        return makeRational(node.value.numerator, node.value.denominator);
+    }
+    if (node.kind == NodeKind::Negate && node.left && !node.right)
+    {
+        Rational value = readDivisor(*node.left);
+        return subtractRational(makeRational(0), value);
+    }
+    throw CalcError("除号右侧必须是常数", node.position);
+}
 }
 
 // 按后序遍历的次序处理表达式树，先处理子树，再处理根结点。
@@ -73,6 +89,42 @@ Polynomial toPolynomial(const ExprNode& expression)
             return subtract(left, right);
         }
         return multiply(left, right);
+    }
+
+    case NodeKind::Divide:
+    {
+        if (!expression.left || !expression.right)
+        {
+            throw CalcError("除法结点缺少被除数或除数", expression.position);
+        }
+
+        Polynomial result = toPolynomial(*expression.left);
+        try
+        {
+            // 零多项式用空表表示，遍历前也必须检查除数。
+            const Rational divisor = readDivisor(*expression.right);
+            if (divisor.numerator == 0)
+            {
+                throw CalcError("除数不能为 0", expression.right->position);
+            }
+
+            // 顺序访问各项，只改变系数。指数及原有的降序排列保持不变。
+            for (std::size_t i = 0; i < result.size(); ++i)
+            {
+                Term& term = result[i];
+                term.coefficient = divideRational(term.coefficient, divisor);
+            }
+        }
+        catch (CalcError& error)
+        {
+            // 分数运算不含输入位置，出错时补上除号的位置。
+            if (error.position == CalcError::noPosition)
+            {
+                error.position = expression.position;
+            }
+            throw;
+        }
+        return result;
     }
 
     case NodeKind::Negate:

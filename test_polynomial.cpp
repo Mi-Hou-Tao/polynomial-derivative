@@ -163,6 +163,43 @@ void testNegate()
     checkTree("-(x+1/2)^2", negative(power(std::move(sum), 2)), "-x^2-x-1/4");
 }
 
+// 直接建立除法结点，独立测试时不需要调用解析和求导模块。
+ExprTree quotient(ExprTree left, ExprTree right)
+{
+    return operation(NodeKind::Divide, std::move(left), std::move(right));
+}
+
+void testDivide()
+{
+    checkTree("0/3", quotient(number(0), number(3)), "0");
+    checkTree("6/4", quotient(number(6), number(4)), "3/2");
+    checkTree("x/-2", quotient(variable(), negative(number(2))), "-1/2x");
+    checkTree("x/(-(-2))", quotient(variable(), negative(negative(number(2)))), "1/2x");
+    checkTree("x/2/3", quotient(quotient(variable(), number(2)), number(3)), "1/6x");
+
+    // (x+1)^2 的三项都要除以 -2，系数为 -1 的一次项只写 -x。
+    ExprTree sum = operation(NodeKind::Add, variable(), number(1));
+    ExprTree tree = quotient(power(std::move(sum), 2), negative(number(2)));
+    checkTree("(x+1)^2/(-2)", tree, "-1/2x^2-x-1/2");
+
+    // x^2/3 求导后，交给多项式模块的表达式可写成 (2*x)/3。
+    ExprTree twice = operation(NodeKind::Multiply, number(2), variable());
+    checkTree("(2*x)/3", quotient(std::move(twice), number(3)), "2/3x");
+
+    ExprTree a = quotient(variable(), number(2));
+    ExprTree b = quotient(variable(), number(3));
+    ExprTree total = operation(NodeKind::Add, std::move(a), std::move(b));
+    checkTree("x/2+x/3", total, "5/6x");
+    ExprTree fiveX = operation(NodeKind::Multiply, number(5), variable());
+    ExprTree c = quotient(std::move(fiveX), number(-6));
+    tree = operation(NodeKind::Add, std::move(total), std::move(c));
+    checkTree("x/2+x/3+5x/(-6)", tree, "0");
+
+    // 手工构造分数常量结点，验证除法的约分和符号处理。
+    checkTree("(-2/3)/(4/9)", quotient(number(-2, 3), number(4, 9)), "-3/2");
+    checkTree("min/min", quotient(number(LLONG_MIN), number(LLONG_MIN)), "1");
+}
+
 void checkError(const std::string& name, ExprTree tree)
 {
     tree->position = 4;
@@ -192,6 +229,17 @@ void testInvalidTree()
     checkError("x^x", operation(NodeKind::Power, variable(), variable()));
     checkError("x^(1/2)", operation(NodeKind::Power, variable(), number(1, 2)));
     checkError("degree overflow", power(power(variable(), 2), INT_MAX));
+
+    checkError("missing dividend", quotient(nullptr, number(2)));
+    checkError("missing divisor", quotient(variable(), nullptr));
+    checkError("0/0", quotient(number(0), number(0)));
+    checkError("x/-0", quotient(variable(), negative(number(0))));
+    checkError("x/x", quotient(variable(), variable()));
+    checkError("x/(-x)", quotient(variable(), negative(variable())));
+    checkError("invalid minus", quotient(variable(), negative(nullptr)));
+    ExprTree sum = operation(NodeKind::Add, number(1), number(2));
+    checkError("x/(1+2)", quotient(variable(), std::move(sum)));
+    checkError("min/(-1)", quotient(number(LLONG_MIN), number(-1)));
 }
 }
 
@@ -204,6 +252,7 @@ int main()
         testExponentOverflow();
         testPower();
         testNegate();
+        testDivide();
         testInvalidTree();
     }
     catch (const std::exception& error)
